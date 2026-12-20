@@ -17,6 +17,10 @@ export const DEFAULTS = {
   range: 20,        // km, 0 = ganze Route
   around: 2000,     // Umkreis (m)
   tfKey: '',
+  routeOn: true,    // Route sichtbar
+  kmStep: 10,       // Kilometermarken (0 = aus)
+  offZ: 16,         // Offline: höchste Zoomstufe
+  offBuf: 1000,     // Offline: Breite beidseits der Route (m)
 };
 
 export const loadSettings = () => ({ ...DEFAULTS, ...(get(K.set) || {}) });
@@ -39,6 +43,10 @@ export const clearRoute = () => localStorage.removeItem(K.route);
 export const savePois = (list, meta) => put(K.pois, { list, meta });
 export const loadPois = () => get(K.pois) || { list: [], meta: null };
 export const clearPois = () => localStorage.removeItem(K.pois);
+
+export const saveOffline = (m) => put('pr.offline', m);
+export const loadOffline = () => get('pr.offline');
+export const clearOffline = () => localStorage.removeItem('pr.offline');
 
 export const saveView = (v) => put(K.view, v);
 export const loadView = () => get(K.view);

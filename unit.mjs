@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as g from './geo.js';
-import { buildQuery, aroundLine, aroundPoint, elementToPoi, overpass, classify } from './pois.js';
+import { buildQuery, aroundLine, aroundPoint, elementToPoi, overpass, classify, CATS, CAT_BY_ID, GROUPS } from './pois.js';
+import { corridorTiles, tileXY, estimate, tileUrls, fillUrl, SRC } from './offline.js';
 
 // Teststrecke: 20 km genau nach Osten bei lat 50 (Punkte alle ~100 m)
 const lat = 50, step = 0.0014;
@@ -69,4 +70,40 @@ const fake = async (url) => { calls.push(url); if (calls.length === 1) return { 
 assert.deepEqual(await overpass('q', undefined, fake), [{ id: 1 }]);
 assert.equal(calls.length, 2);
 await assert.rejects(overpass('q', undefined, async () => ({ ok: true, json: async () => ({ remark: 'runtime error: Query timed out', elements: [] }) })));
+
+// Neue Kategorien
+assert.equal(classify({ highway: 'bus_stop' }), 'bus');
+assert.equal(classify({ railway: 'tram_stop' }), 'tram');
+assert.equal(classify({ railway: 'halt' }), 'station');
+assert.equal(classify({ canoe: 'put_in;egress' }), 'putin');
+assert.equal(classify({ leisure: 'slipway', canoe: 'put_in' }), 'putin');
+assert.equal(classify({ leisure: 'slipway' }), 'slip');
+assert.equal(classify({ waterway: 'lock_gate' }), 'lock');
+assert.equal(classify({ waterway: 'weir' }), 'weir');
+assert.equal(classify({ canoe: 'portage' }), 'portage');
+assert.equal(classify({ leisure: 'bathing_place' }), 'bath');
+assert.equal(classify({ amenity: 'charging_station' }), null, 'Auto-Ladesäule ist kein E-Bike-Punkt');
+assert.equal(classify({ amenity: 'charging_station', bicycle: 'yes' }), 'charge');
+const q2 = buildQuery(['charge', 'bus', 'putin'], aroundPoint(300, 50, 8));
+console.log(q2);
+assert.ok(q2.includes('["amenity"="charging_station"]["bicycle"="yes"]'));
+assert.ok(q2.includes('["highway"="bus_stop"]'));
+assert.ok(q2.includes('["canoe"~"^(put_in|egress|put_in;egress)$"]'));
+assert.equal(new Set(CATS.map((c) => c.id)).size, CATS.length, 'doppelte Kategorie-IDs');
+for (const c of CATS) assert.ok(GROUPS.some((g) => g[0] === c.g), 'Gruppe fehlt: ' + c.id);
+console.log('Kategorien:', CATS.length);
+
+// Offline-Kacheln: 20 km gerade Strecke
+const [tx, ty] = tileXY(8, 50, 10); assert.deepEqual([tx, ty], [534, 347]);
+const t14 = corridorTiles(pts, 14, 14, 1000);
+const t16 = corridorTiles(pts, 16, 16, 1000);
+console.log('Kacheln z14/z16:', t14.length, t16.length);
+assert.ok(t14.length > 15 && t14.length < 80);
+assert.ok(t16.length > t14.length * 4 && t16.length < 1500);
+assert.equal(new Set(t14.map((t) => t.join('/'))).size, t14.length);
+const est = estimate(pts, 15, 1000, [SRC.osm, SRC.seamark]);
+assert.ok(est.count > 0 && est.mb > 0);
+assert.equal(fillUrl(SRC.sat.tiles[0], 9, 5, 7), 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/9/7/5.jpg');
+// Satellit hat max. Zoom 14: höhere Stufen werden nicht geladen
+assert.equal(tileUrls(corridorTiles(pts, 15, 16, 500), [SRC.sat]).length, 0);
 console.log('Alle Unit-Tests ok');

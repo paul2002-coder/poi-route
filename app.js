@@ -2,7 +2,8 @@ import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import { App as CapApp } from '@capacitor/app';
 import * as geo from './geo.js';
-import { CATS, CAT_BY_ID, buildQuery, aroundLine, aroundPoint, overpass, elementToPoi } from './pois.js';
+import { CATS, GROUPS, CAT_BY_ID, buildQuery, aroundLine, aroundPoint, overpass, elementToPoi } from './pois.js';
+import * as off from './offline.js';
 import * as store from './store.js';
 
 const maplibregl = window.maplibregl;
@@ -19,26 +20,39 @@ let locPromise = null;
 let searchCtl = null;
 
 // ---------- Karten ----------
-const sub3 = (u) => ['a', 'b', 'c'].map((s) => u.replace('{s}', s));
+// Alle Kachelquellen laufen über das Protokoll "tc://": erst Offline-Cache, sonst Netz.
+maplibregl.addProtocol('tc', off.tcLoad);
 const MAPS = [
-  { id: 'cyclosm', name: 'CyclOSM (Rad)', tiles: sub3('https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png'), max: 20 },
-  { id: 'topo', name: 'OpenTopoMap (Wandern)', tiles: sub3('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png'), max: 17 },
-  { id: 'osm', name: 'OpenStreetMap', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], max: 19 },
+  { id: 'cyclosm', name: 'CyclOSM (Rad)', srcs: ['cyclosm'] },
+  { id: 'topo', name: 'OpenTopoMap (Wandern)', srcs: ['topo'] },
+  { id: 'osm', name: 'OpenStreetMap', srcs: ['osm'] },
+  { id: 'water', name: 'Wasser (OSM + OpenSeaMap)', srcs: ['osm', 'seamark'] },
+  { id: 'sat', name: 'Satellit (Sentinel-2)', srcs: ['sat'] },
 ];
-const tfMap = () => ({ id: 'tf', name: 'OpenCycleMap', tiles: [`https://tile.thunderforest.com/cycle/{z}/{x}/{y}.png?apikey=${encodeURIComponent(S.tfKey)}`], max: 20 });
-const activeMaps = () => (S.tfKey ? [...MAPS, tfMap()] : MAPS);
+const tfSrc = () => ({ tiles: [`https://tile.thunderforest.com/cycle/{z}/{x}/{y}.png?apikey=${encodeURIComponent(S.tfKey)}`], max: 20, kb: 25 });
+const activeMaps = () => (S.tfKey ? [...MAPS, { id: 'tf', name: 'OpenCycleMap', srcs: ['tf'] }] : MAPS);
+const srcDef = (k) => (k === 'tf' ? tfSrc() : off.SRC[k]);
 if (!activeMaps().some((m) => m.id === S.map)) S.map = 'cyclosm';
+S.cats = S.cats.filter((id) => CAT_BY_ID[id]);
 
-const rasterSrc = (m) => ({ type: 'raster', tiles: m.tiles, tileSize: 256, maxzoom: m.max });
-const rasterLayer = (m) => ({
-  id: 'map-' + m.id, type: 'raster', source: 'src-' + m.id,
-  layout: { visibility: m.id === S.map ? 'visible' : 'none' },
+// Welche Kachel-Ebenen sind für die gewählte Karte sichtbar?
+const layerOn = (key, mapId) => {
+  const m = activeMaps().find((x) => x.id === mapId);
+  return !!m && m.srcs.includes(key);
+};
+const rasterSrc = (k) => ({ type: 'raster', tiles: srcDef(k).tiles.map((u) => 'tc://' + u), tileSize: 256, maxzoom: srcDef(k).max });
+const rasterLayer = (k) => ({
+  id: 'map-' + k, type: 'raster', source: 'src-' + k,
+  layout: { visibility: layerOn(k, S.map) ? 'visible' : 'none' },
   paint: { 'raster-fade-duration': 0 },
 });
 
 function buildStyle() {
   const sources = {}, layers = [{ id: 'bg', type: 'background', paint: { 'background-color': '#e8e8e8' } }];
-  for (const m of activeMaps()) { sources['src-' + m.id] = rasterSrc(m); layers.push(rasterLayer(m)); }
+  for (const k of ['cyclosm', 'topo', 'osm', 'sat', 'seamark', ...(S.tfKey ? ['tf'] : [])]) {
+    sources['src-' + k] = rasterSrc(k);
+    layers.push(rasterLayer(k));
+  }
   return { version: 8, sources, layers };
 }
 
@@ -60,6 +74,7 @@ const map = new maplibregl.Map({
   fadeDuration: 0,
 });
 const EMPTY = { type: 'FeatureCollection', features: [] };
+if (location.hash === '#test') window.__map = map; // nur für automatische Tests
 
 function makeIcon(cat) {
   const s = 30, r = 2;
@@ -76,6 +91,25 @@ function makeIcon(cat) {
   return x.getImageData(0, 0, s * r, s * r);
 }
 
+function makeKmIcon(text) {
+  const r = 2, h = 18;
+  const m = document.createElement('canvas').getContext('2d');
+  m.font = 'bold 11px system-ui, sans-serif';
+  const w = Math.ceil(m.measureText(text).width) + 12;
+  const c = document.createElement('canvas');
+  c.width = w * r; c.height = h * r;
+  const x = c.getContext('2d');
+  x.scale(r, r);
+  x.beginPath();
+  if (x.roundRect) x.roundRect(1, 1, w - 2, h - 2, 6); else x.rect(1, 1, w - 2, h - 2);
+  x.fillStyle = '#fff'; x.fill();
+  x.lineWidth = 1.6; x.strokeStyle = '#e4007c'; x.stroke();
+  x.fillStyle = '#111'; x.font = 'bold 11px system-ui, sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(text, w / 2, h / 2 + 0.5);
+  return x.getImageData(0, 0, w * r, h * r);
+}
+
 map.on('load', () => {
   map.addSource('route', { type: 'geojson', data: EMPTY, tolerance: 0.4 });
   map.addLayer({
@@ -85,6 +119,11 @@ map.on('load', () => {
   map.addLayer({
     id: 'route-line', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-color': '#e4007c', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 2.5, 12, 5, 18, 8] },
+  });
+  map.addSource('km', { type: 'geojson', data: EMPTY });
+  map.addLayer({
+    id: 'km', type: 'symbol', source: 'km', minzoom: 7,
+    layout: { 'icon-image': ['get', 'n'], 'icon-allow-overlap': false, 'icon-padding': 8 },
   });
   for (const c of CATS) map.addImage('poi-' + c.id, makeIcon(c), { pixelRatio: 2 });
   map.addSource('pois', { type: 'geojson', data: EMPTY });
@@ -98,11 +137,14 @@ map.on('load', () => {
 
   if (savedRoute) setRoute(savedRoute.name, savedRoute.pts, !savedView);
   const saved = store.loadPois();
-  setPois(saved.list, saved.meta, false);
+  setPois(saved.list.filter((p) => CAT_BY_ID[p.c]), saved.meta, false);
+  applyRouteVisibility();
   buildMenu();
   updateScale();
   coldStartLocate();
 });
+
+map.on('error', () => {});
 
 map.on('click', 'pois', (e) => {
   const f = e.features && e.features[0];
@@ -200,6 +242,8 @@ function setRoute(name, pts, fit) {
   route = { name, pts, cum, total: cum[cum.length - 1] };
   map.getSource('route').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: pts }, properties: {} });
   renderRouteInfo();
+  renderKm();
+  updateOffEstimate();
   if (fit) fitRoute(false);
 }
 function clearRoute() {
@@ -207,6 +251,8 @@ function clearRoute() {
   map.getSource('route').setData(EMPTY);
   store.clearRoute();
   renderRouteInfo();
+  renderKm();
+  updateOffEstimate();
 }
 function fitRoute(animate = true) {
   if (!route) return;
@@ -227,6 +273,7 @@ $('file').onchange = async (e) => {
     const pts = geo.simplify(g.pts, 3);
     const name = g.name || f.name.replace(/\.gpx$/i, '');
     if (!store.saveRoute(name, pts)) toast('Route zu groß zum Speichern – gilt nur bis zum Beenden', 4000);
+    S.routeOn = true; store.saveSettings(S); applyRouteVisibility();
     setRoute(name, pts, true);
     closeSheet();
   } catch {
@@ -235,6 +282,36 @@ $('file').onchange = async (e) => {
 };
 $('btn-fit').onclick = () => { if (route) { closeSheet(); fitRoute(); } else toast('Keine Route geladen'); };
 $('btn-del-route').onclick = () => { if (route) { clearRoute(); toast('Route gelöscht'); } };
+
+// ---------- Kilometermarken & Route ein/aus ----------
+let kmNames = new Set();
+function renderKm() {
+  const src = map.getSource('km');
+  if (!src) return;
+  for (const n of kmNames) if (map.hasImage(n)) map.removeImage(n);
+  kmNames = new Set();
+  if (!route || !S.kmStep) { src.setData(EMPTY); return; }
+  let step = S.kmStep;
+  while (route.total / 1000 / step > 250) step *= 2;
+  const feats = [];
+  for (let km = step; km * 1000 < route.total; km += step) {
+    const name = 'km-' + km;
+    map.addImage(name, makeKmIcon(String(km)), { pixelRatio: 2 });
+    kmNames.add(name);
+    feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: geo.pointAt(route.pts, route.cum, km * 1000) }, properties: { n: name } });
+  }
+  src.setData({ type: 'FeatureCollection', features: feats });
+}
+
+function applyRouteVisibility() {
+  const v = S.routeOn ? 'visible' : 'none';
+  for (const id of ['route-casing', 'route-line', 'km']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', v);
+  $('btn-route').classList.toggle('off', !S.routeOn);
+}
+$('btn-route').onclick = () => {
+  if (!route) { toast('Keine Route geladen'); return; }
+  S.routeOn = !S.routeOn; store.saveSettings(S); applyRouteVisibility();
+};
 
 // ---------- POIs ----------
 function setPois(list, meta, persist = true) {
@@ -357,14 +434,16 @@ $('btn-clear-pois').onclick = () => { if (popup) popup.remove(); setPois([], nul
 // ---------- Kartentyp ----------
 function applyMap(id) {
   S.map = id; store.saveSettings(S);
-  for (const m of activeMaps()) if (map.getLayer('map-' + m.id)) map.setLayoutProperty('map-' + m.id, 'visibility', m.id === id ? 'visible' : 'none');
+  for (const k of ['cyclosm', 'topo', 'osm', 'sat', 'seamark', 'tf']) {
+    if (map.getLayer('map-' + k)) map.setLayoutProperty('map-' + k, 'visibility', layerOn(k, id) ? 'visible' : 'none');
+  }
+  updateOffEstimate();
 }
 function syncTfLayer() {
   if (map.getLayer('map-tf')) { map.removeLayer('map-tf'); map.removeSource('src-tf'); }
   if (S.tfKey) {
-    const m = tfMap();
-    map.addSource('src-tf', rasterSrc(m));
-    map.addLayer(rasterLayer(m), 'route-casing');
+    map.addSource('src-tf', rasterSrc('tf'));
+    map.addLayer(rasterLayer('tf'), 'route-casing');
   } else if (S.map === 'tf') {
     S.map = 'cyclosm';
   }
@@ -385,6 +464,66 @@ $('btn-layers').onclick = () => {
 };
 map.on('mousedown', () => { $('layer-list').hidden = true; });
 map.on('touchstart', () => { $('layer-list').hidden = true; });
+
+// ---------- Offline-Karte ----------
+const mapSources = () => {
+  const m = activeMaps().find((x) => x.id === S.map) || MAPS[0];
+  return m.srcs.map(srcDef);
+};
+const mapName = () => (activeMaps().find((x) => x.id === S.map) || MAPS[0]).name;
+let offCtl = null;
+
+function renderOffInfo() {
+  const o = store.loadOffline();
+  $('off-info').textContent = o
+    ? `Gespeichert: ${o.name} · bis Zoom ${o.z} · ${nf.format(o.buf / 1000)} km breit · ${o.count} Kacheln (${nf.format(o.mb)} MB)`
+    : 'Nichts gespeichert';
+}
+
+function updateOffEstimate() {
+  const el = $('off-est'), btn = $('btn-off-dl');
+  if (!el || offCtl) return;
+  btn.disabled = false;
+  if (!off.cacheAvailable()) { el.textContent = 'Offline-Speicher auf diesem Gerät nicht verfügbar.'; btn.disabled = true; return; }
+  if (!route) { el.textContent = 'Erst eine Route laden.'; btn.disabled = true; return; }
+  const e = off.estimate(route.pts, S.offZ, S.offBuf, mapSources());
+  const txt = `${mapName()}: ca. ${e.count} Kacheln, ca. ${nf.format(e.mb)} MB.`;
+  if (e.count > off.MAX_TILES) { el.textContent = `${txt} Zu groß (max. ${off.MAX_TILES}) – Detailstufe oder Breite verringern.`; btn.disabled = true; }
+  else el.textContent = txt + ' Am besten im WLAN laden.';
+}
+
+$('btn-off-dl').onclick = async () => {
+  if (offCtl) { offCtl.abort(); return; }
+  if (!route) return;
+  const sources = mapSources();
+  const e = off.estimate(route.pts, S.offZ, S.offBuf, sources);
+  if (e.count > off.MAX_TILES) return;
+  const urls = off.tileUrls(e.tiles, sources);
+  const ctl = (offCtl = new AbortController());
+  $('btn-off-dl').textContent = 'Abbrechen';
+  try {
+    const r = await off.download(urls, (d, n) => { $('off-est').textContent = `Lade … ${d}/${n}`; }, ctl.signal);
+    if (r.aborted) { $('off-est').textContent = 'Abgebrochen – bereits geladene Kacheln bleiben gespeichert.'; }
+    else {
+      store.saveOffline({ name: mapName(), z: S.offZ, buf: S.offBuf, count: urls.length - r.fail, mb: Math.round((r.bytes / 1048576) * 10) / 10 });
+      toast(r.fail ? `Fertig, ${r.fail} Kacheln fehlgeschlagen` : 'Offline-Karte gespeichert', 3500);
+    }
+  } catch (err) {
+    $('off-est').textContent = 'Fehler: ' + (err.message || 'Download fehlgeschlagen');
+  } finally {
+    offCtl = null;
+    $('btn-off-dl').textContent = 'Herunterladen';
+    renderOffInfo();
+    if (!$('off-est').textContent.startsWith('Abgebrochen') && !$('off-est').textContent.startsWith('Fehler')) updateOffEstimate();
+  }
+};
+$('btn-off-del').onclick = async () => {
+  if (offCtl) offCtl.abort();
+  await off.clearCache();
+  store.clearOffline();
+  renderOffInfo();
+  toast('Offline-Karte gelöscht');
+};
 
 // ---------- Menü ----------
 function openSheet() { $('layer-list').hidden = true; $('backdrop').hidden = false; $('sheet').hidden = false; }
@@ -413,17 +552,32 @@ function buildMenu() {
   bindSel('sel-radius', 'radius');
   bindSel('sel-range', 'range');
   bindSel('sel-around', 'around');
+  bindSel('sel-km', 'kmStep');
+  $('sel-km').addEventListener('change', renderKm);
+  bindSel('sel-offz', 'offZ');
+  bindSel('sel-offbuf', 'offBuf');
+  $('sel-offz').addEventListener('change', updateOffEstimate);
+  $('sel-offbuf').addEventListener('change', updateOffEstimate);
+  renderOffInfo();
+  updateOffEstimate();
   showMode();
   const chips = $('chips');
-  for (const c of CATS) {
-    const b = document.createElement('button');
-    b.className = 'chip'; b.dataset.id = c.id; b.textContent = `${c.emoji} ${c.label}`;
-    b.onclick = () => {
-      const i = S.cats.indexOf(c.id);
-      if (i >= 0) S.cats.splice(i, 1); else S.cats.push(c.id);
-      store.saveSettings(S); paintChips();
-    };
-    chips.appendChild(b);
+  for (const [gid, gname] of GROUPS) {
+    const h = document.createElement('div');
+    h.className = 'grp'; h.textContent = gname;
+    const row = document.createElement('div');
+    row.className = 'chips-row';
+    for (const c of CATS.filter((x) => x.g === gid)) {
+      const b = document.createElement('button');
+      b.className = 'chip'; b.dataset.id = c.id; b.textContent = `${c.emoji} ${c.label}`;
+      b.onclick = () => {
+        const i = S.cats.indexOf(c.id);
+        if (i >= 0) S.cats.splice(i, 1); else S.cats.push(c.id);
+        store.saveSettings(S); paintChips();
+      };
+      row.appendChild(b);
+    }
+    chips.append(h, row);
   }
   const paintChips = () => chips.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', S.cats.includes(b.dataset.id)));
   $('cats-all').onclick = (e) => { e.preventDefault(); S.cats = CATS.map((c) => c.id); store.saveSettings(S); paintChips(); };

@@ -26,7 +26,10 @@ html, body {
 .fab svg { width: 23px; height: 23px; }
 #btn-menu { left: calc(10px + var(--sal)); bottom: calc(12px + var(--sab)); }
 #btn-layers { right: calc(10px + var(--sar)); bottom: calc(12px + var(--sab)); }
-#btn-locate { right: calc(10px + var(--sar)); bottom: calc(12px + 42px + 10px + var(--sab)); }
+#btn-locate { right: calc(10px + var(--sar)); bottom: calc(12px + 52px + var(--sab)); }
+#btn-route { right: calc(10px + var(--sar)); bottom: calc(12px + 104px + var(--sab)); }
+#btn-route.off #eye-slash { display: block; }
+#btn-route:not(.off) #eye-slash { display: none; }
 #compass { right: calc(10px + var(--sar)); top: calc(10px + var(--sat)); }
 #needle { transition: none; }
 
@@ -78,7 +81,9 @@ select, input[type=text] {
   width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: #fff; color: inherit;
   user-select: text;
 }
-#chips { display: flex; flex-wrap: wrap; gap: 6px; }
+#chips { max-height: 38vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; padding: 4px 8px 8px; overscroll-behavior: contain; }
+.grp { margin: 10px 0 5px; font-size: 12px; font-weight: 600; color: #5b6770; }
+.chips-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
   padding: 7px 10px; border-radius: 16px; border: 1px solid var(--line); background: #fff; font: inherit; color: inherit;
 }

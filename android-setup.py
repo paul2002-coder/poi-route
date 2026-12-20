@@ -12,6 +12,26 @@ if 'ACCESS_FINE_LOCATION' not in s:
     assert 'ACCESS_FINE_LOCATION' in s
     open(man, 'w').write(s)
 
+# Fester Debug-Schlüssel (liegt im Repo), damit Updates über die alte Installation möglich sind
+if os.path.exists('debug.keystore'):
+    gp = 'android/app/build.gradle'
+    g = open(gp).read()
+    if 'debug.keystore' not in g:
+        block = (
+            'android {\n'
+            '    signingConfigs {\n'
+            '        debug {\n'
+            '            storeFile file("$rootDir/../debug.keystore")\n'
+            '            storePassword "android"\n'
+            '            keyAlias "androiddebugkey"\n'
+            '            keyPassword "android"\n'
+            '        }\n'
+            '    }\n'
+        )
+        assert 'android {\n' in g
+        g = g.replace('android {\n', block, 1)
+        open(gp, 'w').write(g)
+
 BG = (228, 0, 124)
 
 def fg(size):

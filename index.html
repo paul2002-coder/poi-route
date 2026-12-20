@@ -19,6 +19,10 @@
   <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>
 </button>
 
+<button id="btn-route" class="fab" aria-label="Route ein- oder ausblenden">
+  <svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path id="eye-slash" d="M4 4l16 16" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+</button>
+
 <button id="btn-locate" class="fab" aria-label="Auf Standort zentrieren">
   <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
 </button>
@@ -42,6 +46,10 @@
     <button id="btn-fit" class="btn ghost">Zur Route</button>
     <button id="btn-del-route" class="btn ghost">Löschen</button>
   </div>
+  <div class="label">Kilometermarken</div>
+  <select id="sel-km">
+    <option value="0">Aus</option><option value="5">alle 5 km</option><option value="10">alle 10 km</option><option value="25">alle 25 km</option>
+  </select>
 
   <h3>POIs suchen</h3>
   <div class="seg" id="seg-mode">
@@ -83,11 +91,29 @@
   </div>
   <div id="poi-info" class="muted"></div>
 
+  <h3>Offline-Karte entlang der Route</h3>
+  <div id="off-info" class="muted">Nichts gespeichert</div>
+  <div class="label">Detailstufe</div>
+  <select id="sel-offz">
+    <option value="14">Übersicht (bis Zoom 14)</option><option value="15">Mittel (bis Zoom 15)</option>
+    <option value="16">Detail (bis Zoom 16)</option><option value="17">Sehr detailliert (bis Zoom 17)</option>
+  </select>
+  <div class="label">Breite beidseits der Route</div>
+  <select id="sel-offbuf">
+    <option value="500">500 m</option><option value="1000">1 km</option><option value="2000">2 km</option><option value="5000">5 km</option>
+  </select>
+  <div id="off-est" class="small"></div>
+  <div class="row">
+    <button id="btn-off-dl" class="btn primary">Herunterladen</button>
+    <button id="btn-off-del" class="btn ghost">Löschen</button>
+  </div>
+
   <details>
     <summary>Info &amp; Einstellungen</summary>
     <div class="label">Thunderforest-Key (optional, schaltet OpenCycleMap frei)</div>
     <input id="tf-key" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="API-Key">
-    <p class="small">Kartendaten © OpenStreetMap-Mitwirkende (ODbL). Kacheln: CyclOSM, OpenTopoMap (© OpenTopoMap, CC-BY-SA), OpenStreetMap, optional Thunderforest. POI-Daten über die Overpass-API. Alle Daten (Route, POIs, Einstellungen) bleiben nur auf diesem Gerät.</p>
+    <p class="small"><b>Hinweis Wasser:</b> Wehre, Staustufen, Schleusen und Anlegestellen sind in OSM nicht überall vollständig oder einheitlich erfasst. Gefahrenstellen und Umtragen immer vor Ort prüfen.</p>
+    <p class="small">Kartendaten © OpenStreetMap-Mitwirkende (ODbL). Kacheln: CyclOSM, OpenTopoMap (© OpenTopoMap, CC-BY-SA), OpenStreetMap, OpenSeaMap-Seezeichen, optional Thunderforest. Satellit: Sentinel-2 cloudless – https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2020), nur für nicht kommerzielle Nutzung. POI-Daten über die Overpass-API. Route, POIs, Einstellungen und Offline-Kacheln bleiben nur auf diesem Gerät. Der Offline-Download ist auf 8000 Kacheln begrenzt, um die kostenlosen Kartenserver zu schonen.</p>
   </details>
 </section>
 

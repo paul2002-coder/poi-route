@@ -1,21 +1,55 @@
 // POI-Kategorien, Overpass-Abfrage und Zuordnung. Kein DOM.
-// filters: [OSM-Schlüssel, [erlaubte Werte]]
+// filters: [OSM-Schlüssel, [erlaubte Werte], optional [Zusatzschlüssel, Zusatzwert]]
+export const GROUPS = [
+  ['food', 'Versorgung'],
+  ['rest', 'Pause & Freizeit'],
+  ['sleep', 'Übernachten'],
+  ['transit', 'Verkehr'],
+  ['bike', 'Rad'],
+  ['water', 'Wasser (Paddeln)'],
+];
+
 export const CATS = [
-  { id: 'water', label: 'Trinkwasser', emoji: '💧', color: '#1e88e5', filters: [['amenity', ['drinking_water']]] },
-  { id: 'super', label: 'Supermarkt', emoji: '🛒', color: '#43a047', filters: [['shop', ['supermarket', 'convenience']]] },
-  { id: 'bakery', label: 'Bäcker', emoji: '🥖', color: '#f9a825', filters: [['shop', ['bakery']]] },
-  { id: 'cafe', label: 'Café', emoji: '☕', color: '#8d6e63', filters: [['amenity', ['cafe']]] },
-  { id: 'food', label: 'Restaurant', emoji: '🍽️', color: '#ef6c00', filters: [['amenity', ['restaurant', 'fast_food', 'biergarten', 'pub']]] },
-  { id: 'station', label: 'Bahnhof', emoji: '🚉', color: '#5e35b1', filters: [['railway', ['station', 'halt']]] },
-  { id: 'lodging', label: 'Unterkunft', emoji: '🛏️', color: '#3949ab', filters: [['tourism', ['hotel', 'hostel', 'guest_house', 'apartment', 'motel', 'chalet']]] },
-  { id: 'camp', label: 'Camping', emoji: '⛺', color: '#2e7d32', filters: [['tourism', ['camp_site', 'caravan_site']]] },
-  { id: 'shelter', label: 'Schutzhütte', emoji: '🛖', color: '#6d4c41', filters: [['amenity', ['shelter']], ['tourism', ['alpine_hut', 'wilderness_hut']]] },
-  { id: 'view', label: 'Aussicht', emoji: '🌄', color: '#00897b', filters: [['tourism', ['viewpoint']]] },
-  { id: 'bike', label: 'Fahrrad-Service', emoji: '🔧', color: '#546e7a', filters: [['shop', ['bicycle']], ['amenity', ['bicycle_repair_station']]] },
-  { id: 'toilet', label: 'Toilette', emoji: '🚻', color: '#757575', filters: [['amenity', ['toilets']]] },
-  { id: 'fuel', label: 'Tankstelle', emoji: '⛽', color: '#c62828', filters: [['amenity', ['fuel']]] },
-  { id: 'pharmacy', label: 'Apotheke', emoji: '💊', color: '#d81b60', filters: [['amenity', ['pharmacy']]] },
-  { id: 'atm', label: 'Geldautomat', emoji: '💶', color: '#455a64', filters: [['amenity', ['atm']]] },
+  // Versorgung
+  { id: 'water', g: 'food', label: 'Trinkwasser', emoji: '💧', color: '#1e88e5', filters: [['amenity', ['drinking_water']]] },
+  { id: 'super', g: 'food', label: 'Supermarkt', emoji: '🛒', color: '#43a047', filters: [['shop', ['supermarket', 'convenience']]] },
+  { id: 'bakery', g: 'food', label: 'Bäcker', emoji: '🥖', color: '#f9a825', filters: [['shop', ['bakery']]] },
+  { id: 'farm', g: 'food', label: 'Hofladen', emoji: '🧺', color: '#7cb342', filters: [['shop', ['farm']]] },
+  { id: 'kiosk', g: 'food', label: 'Kiosk', emoji: '🏪', color: '#fb8c00', filters: [['shop', ['kiosk']]] },
+  { id: 'ice', g: 'food', label: 'Eisdiele', emoji: '🍦', color: '#ec407a', filters: [['amenity', ['ice_cream']]] },
+  { id: 'cafe', g: 'food', label: 'Café', emoji: '☕', color: '#8d6e63', filters: [['amenity', ['cafe']]] },
+  { id: 'food', g: 'food', label: 'Restaurant', emoji: '🍽️', color: '#ef6c00', filters: [['amenity', ['restaurant', 'fast_food', 'biergarten', 'pub']]] },
+  { id: 'pharmacy', g: 'food', label: 'Apotheke', emoji: '💊', color: '#d81b60', filters: [['amenity', ['pharmacy']]] },
+  { id: 'atm', g: 'food', label: 'Geldautomat', emoji: '💶', color: '#455a64', filters: [['amenity', ['atm']]] },
+  { id: 'fuel', g: 'food', label: 'Tankstelle', emoji: '⛽', color: '#c62828', filters: [['amenity', ['fuel']]] },
+  // Pause & Freizeit
+  { id: 'picnic', g: 'rest', label: 'Rastplatz', emoji: '🧺', color: '#689f38', filters: [['tourism', ['picnic_site']]] },
+  { id: 'table', g: 'rest', label: 'Picknicktisch', emoji: '🪑', color: '#8d6e63', filters: [['leisure', ['picnic_table']]] },
+  { id: 'shelter', g: 'rest', label: 'Schutzhütte', emoji: '🛖', color: '#6d4c41', filters: [['amenity', ['shelter']], ['tourism', ['alpine_hut', 'wilderness_hut']]] },
+  { id: 'view', g: 'rest', label: 'Aussicht', emoji: '🌄', color: '#00897b', filters: [['tourism', ['viewpoint']]] },
+  { id: 'bath', g: 'rest', label: 'Badestelle', emoji: '🏊', color: '#0288d1', filters: [['leisure', ['bathing_place', 'swimming_area']]] },
+  { id: 'shower', g: 'rest', label: 'Dusche', emoji: '🚿', color: '#039be5', filters: [['amenity', ['shower']]] },
+  { id: 'toilet', g: 'rest', label: 'Toilette', emoji: '🚻', color: '#757575', filters: [['amenity', ['toilets']]] },
+  { id: 'sight', g: 'rest', label: 'Sehenswürdigkeit', emoji: '🏰', color: '#8e24aa', filters: [['tourism', ['attraction']], ['historic', ['castle', 'ruins', 'fort', 'monument']]] },
+  { id: 'peak', g: 'rest', label: 'Gipfel', emoji: '⛰️', color: '#5d4037', filters: [['natural', ['peak']]] },
+  // Übernachten
+  { id: 'lodging', g: 'sleep', label: 'Unterkunft', emoji: '🛏️', color: '#3949ab', filters: [['tourism', ['hotel', 'hostel', 'guest_house', 'apartment', 'motel', 'chalet']]] },
+  { id: 'camp', g: 'sleep', label: 'Camping', emoji: '⛺', color: '#2e7d32', filters: [['tourism', ['camp_site', 'caravan_site']]] },
+  // Verkehr
+  { id: 'station', g: 'transit', label: 'Bahnhof / Haltepunkt', emoji: '🚉', color: '#5e35b1', filters: [['railway', ['station', 'halt']]] },
+  { id: 'tram', g: 'transit', label: 'Tram-Haltestelle', emoji: '🚊', color: '#7e57c2', filters: [['railway', ['tram_stop']]] },
+  { id: 'bus', g: 'transit', label: 'Bushaltestelle', emoji: '🚌', color: '#3949ab', filters: [['highway', ['bus_stop']]] },
+  // Rad
+  { id: 'bikeshop', g: 'bike', label: 'Fahrrad-Service', emoji: '🔧', color: '#546e7a', filters: [['shop', ['bicycle']], ['amenity', ['bicycle_repair_station']]] },
+  { id: 'charge', g: 'bike', label: 'E-Bike-Ladestation', emoji: '🔌', color: '#00acc1', filters: [['amenity', ['charging_station'], ['bicycle', 'yes']]] },
+  // Wasser
+  { id: 'putin', g: 'water', label: 'Einsetzen / Aussteigen', emoji: '🛶', color: '#0277bd', filters: [['canoe', ['put_in', 'egress', 'put_in;egress']], ['waterway', ['access_point']]] },
+  { id: 'slip', g: 'water', label: 'Slipanlage', emoji: '🛥️', color: '#01579b', filters: [['leisure', ['slipway']]] },
+  { id: 'lock', g: 'water', label: 'Schleuse', emoji: '🚪', color: '#006064', filters: [['waterway', ['lock_gate']], ['lock', ['yes']]] },
+  { id: 'weir', g: 'water', label: 'Wehr / Staustufe (Gefahr)', emoji: '⚠️', color: '#d32f2f', filters: [['waterway', ['weir', 'dam', 'waterfall']]] },
+  { id: 'portage', g: 'water', label: 'Umtragestelle', emoji: '🎒', color: '#ef6c00', filters: [['canoe', ['portage']], ['waterway', ['portage']]] },
+  { id: 'marina', g: 'water', label: 'Hafen / Marina', emoji: '⚓', color: '#1565c0', filters: [['leisure', ['marina']]] },
+  { id: 'boatrent', g: 'water', label: 'Bootsverleih', emoji: '🚣', color: '#0097a7', filters: [['amenity', ['boat_rental']]] },
 ];
 export const CAT_BY_ID = Object.fromEntries(CATS.map((c) => [c.id, c]));
 
@@ -31,30 +65,30 @@ export function aroundPoint(radius, lat, lon) {
   return `around:${Math.round(radius)},${r5(lat)},${r5(lon)}`;
 }
 
-// Alle gewählten Kategorien in wenigen Anweisungen (eine je OSM-Schlüssel)
+const cond = (k, vals) => `["${k}"${vals.length === 1 ? `="${vals[0]}"` : `~"^(${vals.join('|')})$"`}]`;
+
+// Alle gewählten Kategorien in wenigen Anweisungen (eine je OSM-Schlüssel; Filter mit Zusatzbedingung einzeln)
 export function buildQuery(catIds, around) {
   const byKey = new Map();
+  const extra = [];
   for (const id of catIds) {
     const c = CAT_BY_ID[id];
     if (!c) continue;
-    for (const [k, vals] of c.filters) {
+    for (const [k, vals, x] of c.filters) {
+      if (x) { extra.push(`nwr(${around})${cond(k, vals)}${cond(x[0], [x[1]])};`); continue; }
       if (!byKey.has(k)) byKey.set(k, new Set());
       vals.forEach((v) => byKey.get(k).add(v));
     }
   }
   const stmts = [];
-  for (const [k, set] of byKey) {
-    const vals = [...set];
-    const cond = vals.length === 1 ? `="${vals[0]}"` : `~"^(${vals.join('|')})$"`;
-    stmts.push(`nwr(${around})["${k}"${cond}];`);
-  }
-  return `[out:json][timeout:30];(${stmts.join('')});out center tags;`;
+  for (const [k, set] of byKey) stmts.push(`nwr(${around})${cond(k, [...set])};`);
+  return `[out:json][timeout:30];(${stmts.join('')}${extra.join('')});out center tags;`;
 }
 
 export function classify(tags) {
   for (const c of CATS) {
-    for (const [k, vals] of c.filters) {
-      if (tags[k] && vals.includes(tags[k])) return c.id;
+    for (const [k, vals, x] of c.filters) {
+      if (tags[k] && vals.includes(tags[k]) && (!x || tags[x[0]] === x[1])) return c.id;
     }
   }
   return null;
