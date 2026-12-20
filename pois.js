@@ -68,7 +68,7 @@ export function aroundPoint(radius, lat, lon) {
 const cond = (k, vals) => `["${k}"${vals.length === 1 ? `="${vals[0]}"` : `~"^(${vals.join('|')})$"`}]`;
 
 // Alle gewählten Kategorien in wenigen Anweisungen (eine je OSM-Schlüssel; Filter mit Zusatzbedingung einzeln)
-export function buildQuery(catIds, around) {
+export function buildQuery(catIds, around, timeout = 30) {
   const byKey = new Map();
   const extra = [];
   for (const id of catIds) {
@@ -82,7 +82,7 @@ export function buildQuery(catIds, around) {
   }
   const stmts = [];
   for (const [k, set] of byKey) stmts.push(`nwr(${around})${cond(k, [...set])};`);
-  return `[out:json][timeout:30];(${stmts.join('')}${extra.join('')});out center tags;`;
+  return `[out:json][timeout:${timeout}];(${stmts.join('')}${extra.join('')});out center tags;`;
 }
 
 export function classify(tags) {

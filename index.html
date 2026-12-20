@@ -38,83 +38,90 @@
 <div id="backdrop" hidden></div>
 <section id="sheet" hidden>
   <div class="grip"></div>
-
-  <h3>Route</h3>
-  <div id="route-info" class="muted">Keine Route geladen</div>
-  <div class="row">
-    <button id="btn-gpx" class="btn">GPX laden</button>
-    <button id="btn-fit" class="btn ghost">Zur Route</button>
-    <button id="btn-del-route" class="btn ghost">Löschen</button>
-  </div>
-  <div class="label">Kilometermarken</div>
-  <select id="sel-km">
-    <option value="0">Aus</option><option value="5">alle 5 km</option><option value="10">alle 10 km</option><option value="25">alle 25 km</option>
-  </select>
-
-  <h3>POIs suchen</h3>
-  <div class="seg" id="seg-mode">
-    <button data-v="route">Entlang der Route</button>
-    <button data-v="around">Im Umkreis</button>
+  <button id="btn-online" class="chip wide"></button>
+  <p class="muted small" id="online-hint"></p>
+  <div class="seg tabs" id="seg-tab">
+    <button data-v="setup">Setup (WLAN)</button>
+    <button data-v="go">Unterwegs</button>
   </div>
 
-  <div class="label">Kategorien <a href="#" id="cats-all">alle</a> · <a href="#" id="cats-none">keine</a></div>
-  <div id="chips"></div>
-
-  <div id="opts-route">
-    <div class="label">Abstand zur Route</div>
-    <select id="sel-radius">
-      <option value="100">100 m</option><option value="200">200 m</option><option value="500">500 m</option>
-      <option value="1000">1 km</option><option value="2000">2 km</option>
-    </select>
-    <div class="label">Richtung ab Standort</div>
-    <div class="seg" id="seg-dir">
-      <button data-v="fwd">Voraus</button><button data-v="back">Zurück</button><button data-v="both">Beide</button>
+  <!-- ========== Setup ========== -->
+  <div id="tab-setup">
+    <h3>1. Route</h3>
+    <div id="route-info" class="muted">Keine Route geladen</div>
+    <div class="row">
+      <button id="btn-gpx" class="btn">GPX laden</button>
+      <button id="btn-fit" class="btn ghost">Zur Route</button>
+      <button id="btn-del-route" class="btn ghost">Löschen</button>
     </div>
-    <div class="label">Strecke</div>
-    <select id="sel-range">
-      <option value="5">5 km</option><option value="10">10 km</option><option value="20">20 km</option>
-      <option value="50">50 km</option><option value="100">100 km</option><option value="0">Ganze Route</option>
+    <div class="label">Kilometermarken</div>
+    <select id="sel-km">
+      <option value="0">Aus</option><option value="5">alle 5 km</option><option value="10">alle 10 km</option><option value="25">alle 25 km</option>
     </select>
-  </div>
 
-  <div id="opts-around">
-    <div class="label">Radius um Standort</div>
-    <select id="sel-around">
-      <option value="500">500 m</option><option value="1000">1 km</option><option value="2000">2 km</option>
-      <option value="5000">5 km</option><option value="10000">10 km</option>
+    <h3>2. Offline-Daten laden</h3>
+    <div class="label">Bereich beidseits der Route</div>
+    <select id="sel-width">
+      <option value="1000">1 km</option><option value="2000">2 km</option><option value="3000">3 km</option><option value="5000">5 km</option>
     </select>
+    <div id="setup-est" class="small"></div>
+    <div class="row">
+      <button id="btn-setup" class="btn primary">Offline-Daten laden</button>
+      <button id="btn-setup-del" class="btn ghost">Löschen</button>
+    </div>
+    <div id="setup-prog" class="small"></div>
+    <div id="setup-info" class="muted"></div>
+
+    <details>
+      <summary>Info</summary>
+      <p class="small">Geladen werden alle POI-Kategorien im gewählten Bereich um die Route sowie die Karten CyclOSM, OpenTopoMap und OpenStreetMap mit OpenSeaMap-Seezeichen bis Zoom 16 (bei höherem Zoom nur nahe der Route). Danach arbeitet die App ohne Internet, nur mit dem Standort.</p>
+      <p class="small"><b>Hinweis Wasser:</b> Wehre, Staustufen, Schleusen und Anlegestellen sind in OSM nicht überall vollständig oder einheitlich erfasst. Gefahrenstellen und Umtragen immer vor Ort prüfen.</p>
+      <p class="small">Kartendaten © OpenStreetMap-Mitwirkende (ODbL). Kacheln: CyclOSM, OpenTopoMap (© OpenTopoMap, CC-BY-SA), OpenStreetMap, OpenSeaMap. POI-Daten über die Overpass-API. Route, POIs und Karten bleiben nur auf diesem Gerät. Der Kartendownload ist auf 30000 Kacheln begrenzt, um die kostenlosen Kartenserver zu schonen.</p>
+    </details>
   </div>
 
-  <div class="row">
-    <button id="btn-search" class="btn primary">Suchen</button>
-    <button id="btn-clear-pois" class="btn ghost">POIs löschen</button>
-  </div>
-  <div id="poi-info" class="muted"></div>
+  <!-- ========== Unterwegs ========== -->
+  <div id="tab-go" hidden>
+    <h3>POIs anzeigen</h3>
+    <div class="seg" id="seg-mode">
+      <button data-v="route">Entlang der Route</button>
+      <button data-v="around">Um den Standort</button>
+    </div>
 
-  <h3>Offline-Karte entlang der Route</h3>
-  <div id="off-info" class="muted">Nichts gespeichert</div>
-  <div class="label">Detailstufe</div>
-  <select id="sel-offz">
-    <option value="14">Übersicht (bis Zoom 14)</option><option value="15">Mittel (bis Zoom 15)</option>
-    <option value="16">Detail (bis Zoom 16)</option><option value="17">Sehr detailliert (bis Zoom 17)</option>
-  </select>
-  <div class="label">Breite beidseits der Route</div>
-  <select id="sel-offbuf">
-    <option value="500">500 m</option><option value="1000">1 km</option><option value="2000">2 km</option><option value="5000">5 km</option>
-  </select>
-  <div id="off-est" class="small"></div>
-  <div class="row">
-    <button id="btn-off-dl" class="btn primary">Herunterladen</button>
-    <button id="btn-off-del" class="btn ghost">Löschen</button>
-  </div>
+    <div class="label">Kategorien <a href="#" id="cats-all">alle</a> · <a href="#" id="cats-none">keine</a></div>
+    <div id="chips"></div>
 
-  <details>
-    <summary>Info &amp; Einstellungen</summary>
-    <div class="label">Thunderforest-Key (optional, schaltet OpenCycleMap frei)</div>
-    <input id="tf-key" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="API-Key">
-    <p class="small"><b>Hinweis Wasser:</b> Wehre, Staustufen, Schleusen und Anlegestellen sind in OSM nicht überall vollständig oder einheitlich erfasst. Gefahrenstellen und Umtragen immer vor Ort prüfen.</p>
-    <p class="small">Kartendaten © OpenStreetMap-Mitwirkende (ODbL). Kacheln: CyclOSM, OpenTopoMap (© OpenTopoMap, CC-BY-SA), OpenStreetMap, OpenSeaMap-Seezeichen, optional Thunderforest. Satellit: Sentinel-2 cloudless – https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2020), nur für nicht kommerzielle Nutzung. POI-Daten über die Overpass-API. Route, POIs, Einstellungen und Offline-Kacheln bleiben nur auf diesem Gerät. Der Offline-Download ist auf 8000 Kacheln begrenzt, um die kostenlosen Kartenserver zu schonen.</p>
-  </details>
+    <div id="opts-route">
+      <div class="label">Abstand zur Route</div>
+      <select id="sel-radius">
+        <option value="100">100 m</option><option value="200">200 m</option><option value="500">500 m</option>
+        <option value="1000">1 km</option><option value="2000">2 km</option><option value="3000">3 km</option><option value="5000">5 km</option>
+      </select>
+      <div class="label">Richtung ab Standort</div>
+      <div class="seg" id="seg-dir">
+        <button data-v="fwd">Voraus</button><button data-v="back">Zurück</button><button data-v="both">Beide</button>
+      </div>
+      <div class="label">Strecke</div>
+      <select id="sel-range">
+        <option value="5">5 km</option><option value="10">10 km</option><option value="20">20 km</option>
+        <option value="50">50 km</option><option value="100">100 km</option><option value="0">Ganze Route</option>
+      </select>
+    </div>
+
+    <div id="opts-around">
+      <div class="label">Radius um den Standort</div>
+      <select id="sel-around">
+        <option value="500">500 m</option><option value="1000">1 km</option><option value="2000">2 km</option>
+        <option value="5000">5 km</option><option value="10000">10 km</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <button id="btn-show" class="btn primary">Anzeigen</button>
+      <button id="btn-hide" class="btn ghost">Ausblenden</button>
+    </div>
+    <div id="poi-info" class="muted"></div>
+  </div>
 </section>
 
 <input type="file" id="file" hidden>

@@ -2,56 +2,54 @@ import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import { App as CapApp } from '@capacitor/app';
 import * as geo from './geo.js';
-import { CATS, GROUPS, CAT_BY_ID, buildQuery, aroundLine, aroundPoint, overpass, elementToPoi } from './pois.js';
+import { CATS, GROUPS, CAT_BY_ID } from './pois.js';
 import * as off from './offline.js';
+import { routeKey, fetchRoutePois, selectPois, windowFor } from './setup.js';
+import { aroundPoint, buildQuery, overpass, elementToPoi } from './pois.js';
 import * as store from './store.js';
 
 const maplibregl = window.maplibregl;
 const $ = (id) => document.getElementById(id);
 const native = Capacitor.isNativePlatform();
 
+// Reste früherer Versionen entfernen
+for (const k of ['pr.pois', 'pr.offline']) localStorage.removeItem(k);
+
 // ---------- Zustand ----------
 const S = store.loadSettings();
-let route = null;          // {name, pts, cum, total}
-let pois = new Map();      // id -> poi
-let poiMeta = null;
-let loc = null;            // {lat, lon, acc, t}
+let route = null;            // {name, pts, cum, total, key}
+let allPois = null;          // alle POIs der Offline-Datei (oder null)
+let shown = new Map();       // angezeigte POIs: id -> poi
+let loc = null;              // {lat, lon, acc, t}
 let locPromise = null;
-let searchCtl = null;
 
-// ---------- Karten ----------
-// Alle Kachelquellen laufen über das Protokoll "tc://": erst Offline-Cache, sonst Netz.
+const nf = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1 });
+const nf0 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 });
+const fmtDist = (m) => (m < 1000 ? Math.max(10, Math.round(m / 10) * 10) + ' m' : nf.format(m / 1000) + ' km');
+const fmtDate = (t) => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+// ---------- Karten (alle über das Protokoll "tc://": erst Offline-Cache, sonst Netz) ----------
 maplibregl.addProtocol('tc', off.tcLoad);
 const MAPS = [
   { id: 'cyclosm', name: 'CyclOSM (Rad)', srcs: ['cyclosm'] },
   { id: 'topo', name: 'OpenTopoMap (Wandern)', srcs: ['topo'] },
-  { id: 'osm', name: 'OpenStreetMap', srcs: ['osm'] },
   { id: 'water', name: 'Wasser (OSM + OpenSeaMap)', srcs: ['osm', 'seamark'] },
-  { id: 'sat', name: 'Satellit (Sentinel-2)', srcs: ['sat'] },
 ];
-const tfSrc = () => ({ tiles: [`https://tile.thunderforest.com/cycle/{z}/{x}/{y}.png?apikey=${encodeURIComponent(S.tfKey)}`], max: 20, kb: 25 });
-const activeMaps = () => (S.tfKey ? [...MAPS, { id: 'tf', name: 'OpenCycleMap', srcs: ['tf'] }] : MAPS);
-const srcDef = (k) => (k === 'tf' ? tfSrc() : off.SRC[k]);
-if (!activeMaps().some((m) => m.id === S.map)) S.map = 'cyclosm';
+if (!MAPS.some((m) => m.id === S.map)) S.map = 'cyclosm';
 S.cats = S.cats.filter((id) => CAT_BY_ID[id]);
 
-// Welche Kachel-Ebenen sind für die gewählte Karte sichtbar?
-const layerOn = (key, mapId) => {
-  const m = activeMaps().find((x) => x.id === mapId);
-  return !!m && m.srcs.includes(key);
-};
-const rasterSrc = (k) => ({ type: 'raster', tiles: srcDef(k).tiles.map((u) => 'tc://' + u), tileSize: 256, maxzoom: srcDef(k).max });
-const rasterLayer = (k) => ({
-  id: 'map-' + k, type: 'raster', source: 'src-' + k,
-  layout: { visibility: layerOn(k, S.map) ? 'visible' : 'none' },
-  paint: { 'raster-fade-duration': 0 },
-});
+const layerOn = (key, mapId) => MAPS.find((m) => m.id === mapId).srcs.includes(key);
+const KEYS = ['cyclosm', 'topo', 'osm', 'seamark'];
 
 function buildStyle() {
   const sources = {}, layers = [{ id: 'bg', type: 'background', paint: { 'background-color': '#e8e8e8' } }];
-  for (const k of ['cyclosm', 'topo', 'osm', 'sat', 'seamark', ...(S.tfKey ? ['tf'] : [])]) {
-    sources['src-' + k] = rasterSrc(k);
-    layers.push(rasterLayer(k));
+  for (const k of KEYS) {
+    sources['src-' + k] = { type: 'raster', tiles: off.SRC[k].tiles.map((u) => 'tc://' + u), tileSize: 256, maxzoom: off.SRC[k].max };
+    layers.push({
+      id: 'map-' + k, type: 'raster', source: 'src-' + k,
+      layout: { visibility: layerOn(k, S.map) ? 'visible' : 'none' },
+      paint: { 'raster-fade-duration': 0 },
+    });
   }
   return { version: 8, sources, layers };
 }
@@ -63,18 +61,19 @@ const map = new maplibregl.Map({
   container: 'map',
   style: buildStyle(),
   center: savedView ? savedView.c : [10.5, 51.1],
-  zoom: savedView ? savedView.z : 5.5,
+  zoom: savedView ? Math.max(savedView.z, off.ZMIN) : off.ZMIN,
   bearing: savedView ? savedView.b || 0 : 0,
+  minZoom: off.ZMIN,
+  maxZoom: 17.5,
   attributionControl: false,
   pitchWithRotate: false,
   touchPitch: false,
   maxPitch: 0,
-  maxZoom: 19.5,
   pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
   fadeDuration: 0,
 });
 const EMPTY = { type: 'FeatureCollection', features: [] };
-if (location.hash === '#test') window.__map = map; // nur für automatische Tests
+if (location.hash === '#test') { window.__map = map; window.__shown = () => [...shown.keys()].sort(); } // nur für automatische Tests
 
 function makeIcon(cat) {
   const s = 30, r = 2;
@@ -110,7 +109,7 @@ function makeKmIcon(text) {
   return x.getImageData(0, 0, w * r, h * r);
 }
 
-map.on('load', () => {
+map.on('load', async () => {
   map.addSource('route', { type: 'geojson', data: EMPTY, tolerance: 0.4 });
   map.addLayer({
     id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -128,7 +127,7 @@ map.on('load', () => {
   for (const c of CATS) map.addImage('poi-' + c.id, makeIcon(c), { pixelRatio: 2 });
   map.addSource('pois', { type: 'geojson', data: EMPTY });
   map.addLayer({
-    id: 'pois', type: 'symbol', source: 'pois',
+    id: 'pois', type: 'symbol', source: 'pois', minzoom: 9,
     layout: { 'icon-image': ['concat', 'poi-', ['get', 'c']], 'icon-allow-overlap': true, 'icon-ignore-placement': true },
   });
   map.addSource('me', { type: 'geojson', data: EMPTY });
@@ -136,23 +135,21 @@ map.on('load', () => {
   map.addLayer({ id: 'me-dot', type: 'circle', source: 'me', paint: { 'circle-radius': 6.5, 'circle-color': '#1a73e8' } });
 
   if (savedRoute) setRoute(savedRoute.name, savedRoute.pts, !savedView);
-  const saved = store.loadPois();
-  setPois(saved.list.filter((p) => CAT_BY_ID[p.c]), saved.meta, false);
   applyRouteVisibility();
   buildMenu();
   updateScale();
-  coldStartLocate();
+  const file = await off.loadPoiFile();
+  allPois = file ? file.list : null;
+  await coldStart();
 });
 
-map.on('error', () => {});
+map.on('error', () => {}); // fehlende Kacheln (außerhalb des geladenen Bereichs) leise ignorieren
 
 map.on('click', 'pois', (e) => {
   const f = e.features && e.features[0];
-  const p = f && pois.get(f.properties.id);
+  const p = f && shown.get(f.properties.id);
   if (p) showPopup(p);
 });
-map.on('mouseenter', 'pois', () => { map.getCanvas().style.cursor = 'pointer'; });
-map.on('mouseleave', 'pois', () => { map.getCanvas().style.cursor = ''; });
 
 // ---------- Kompass & Maßstab ----------
 map.on('rotate', () => { $('needle').style.transform = `rotate(${-map.getBearing()}deg)`; });
@@ -160,7 +157,7 @@ $('compass').onclick = () => map.easeTo({ bearing: 0, duration: 300 });
 
 function updateScale() {
   const c = map.getCenter();
-  const mpp = (40075016.686 * Math.cos(c.lat * Math.PI / 180)) / (512 * 2 ** map.getZoom());
+  const mpp = (40075016.686 * Math.cos((c.lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom());
   const target = mpp * 100;
   const pow = 10 ** Math.floor(Math.log10(target));
   const nice = [5, 2, 1].map((k) => k * pow).find((v) => v <= target) || pow;
@@ -182,10 +179,6 @@ function toast(msg, ms = 2600) {
   clearTimeout(toastT);
   if (ms) toastT = setTimeout(() => { t.hidden = true; }, ms);
 }
-const hideToast = () => { clearTimeout(toastT); $('toast').hidden = true; };
-
-const nf = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1 });
-const fmtDist = (m) => (m < 1000 ? Math.max(10, Math.round(m / 10) * 10) + ' m' : nf.format(m / 1000) + ' km');
 
 // ---------- Standort ----------
 function setLoc(p) {
@@ -215,10 +208,11 @@ function locate(timeout = 12000) {
   return locPromise;
 }
 
-async function coldStartLocate() {
+async function coldStart() {
   const p = await locate(15000);
   if (p) map.jumpTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), savedView ? 12 : 13) });
   else toast('Standort nicht verfügbar');
+  if (S.shown) applyFilter(false);
 }
 
 $('btn-locate').onclick = async () => {
@@ -227,8 +221,12 @@ $('btn-locate').onclick = async () => {
   else toast('Standort nicht verfügbar');
 };
 
-// Zurück in den Vordergrund: Standort-Punkt aktualisieren (Kamera bleibt, wo sie ist)
-function onActive() { if (!loc || Date.now() - loc.t > 5000) locate(10000); }
+// Zurück in den Vordergrund: Standort aktualisieren (Kamera bleibt), Auswahl neu berechnen (rein lokal)
+async function onActive() {
+  if (loc && Date.now() - loc.t < 5000) return;
+  await locate(10000);
+  if (S.shown && !S.online) applyFilter(false);
+}
 function onInactive() { clearTimeout(saveT); saveView(); }
 if (native) {
   CapApp.addListener('appStateChange', ({ isActive }) => (isActive ? onActive() : onInactive()));
@@ -239,20 +237,13 @@ if (native) {
 // ---------- Route ----------
 function setRoute(name, pts, fit) {
   const cum = geo.cumulative(pts);
-  route = { name, pts, cum, total: cum[cum.length - 1] };
+  const total = cum[cum.length - 1];
+  route = { name, pts, cum, total, key: routeKey(pts, total) };
   map.getSource('route').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: pts }, properties: {} });
   renderRouteInfo();
   renderKm();
-  updateOffEstimate();
+  updateSetupEstimate();
   if (fit) fitRoute(false);
-}
-function clearRoute() {
-  route = null;
-  map.getSource('route').setData(EMPTY);
-  store.clearRoute();
-  renderRouteInfo();
-  renderKm();
-  updateOffEstimate();
 }
 function fitRoute(animate = true) {
   if (!route) return;
@@ -260,6 +251,15 @@ function fitRoute(animate = true) {
 }
 function renderRouteInfo() {
   $('route-info').textContent = route ? `${route.name || 'Route'} · ${nf.format(route.total / 1000)} km` : 'Keine Route geladen';
+}
+
+async function wipeOfflineData() {
+  if (setupCtl) setupCtl.abort();
+  await Promise.all([off.clearTiles(), off.clearPoiFile()]);
+  store.clearSetup();
+  allPois = null;
+  hidePois();
+  renderSetupInfo();
 }
 
 $('btn-gpx').onclick = () => $('file').click();
@@ -273,15 +273,30 @@ $('file').onchange = async (e) => {
     const pts = geo.simplify(g.pts, 3);
     const name = g.name || f.name.replace(/\.gpx$/i, '');
     if (!store.saveRoute(name, pts)) toast('Route zu groß zum Speichern – gilt nur bis zum Beenden', 4000);
+    const cum = geo.cumulative(pts);
+    const setup = store.loadSetup();
+    if (setup && setup.key !== routeKey(pts, cum[cum.length - 1])) {
+      await wipeOfflineData();
+      toast('Neue Route – Offline-Daten bitte neu laden', 4000);
+    }
     S.routeOn = true; store.saveSettings(S); applyRouteVisibility();
     setRoute(name, pts, true);
-    closeSheet();
+    renderSetupInfo();
   } catch {
     toast('Datei konnte nicht gelesen werden', 3500);
   }
 };
 $('btn-fit').onclick = () => { if (route) { closeSheet(); fitRoute(); } else toast('Keine Route geladen'); };
-$('btn-del-route').onclick = () => { if (route) { clearRoute(); toast('Route gelöscht'); } };
+$('btn-del-route').onclick = async () => {
+  if (!route) return;
+  if (!confirm('Route und alle Offline-Daten löschen?')) return;
+  route = null;
+  map.getSource('route').setData(EMPTY);
+  store.clearRoute();
+  await wipeOfflineData();
+  renderRouteInfo(); renderKm(); updateSetupEstimate();
+  toast('Route gelöscht');
+};
 
 // ---------- Kilometermarken & Route ein/aus ----------
 let kmNames = new Set();
@@ -313,16 +328,18 @@ $('btn-route').onclick = () => {
   S.routeOn = !S.routeOn; store.saveSettings(S); applyRouteVisibility();
 };
 
-// ---------- POIs ----------
-function setPois(list, meta, persist = true) {
-  pois = new Map(list.map((p) => [p.id, p]));
-  poiMeta = meta;
+// ---------- POIs anzeigen (rein lokal, aus der Offline-Datei) ----------
+function setShown(list) {
+  shown = new Map(list.map((p) => [p.id, p]));
   map.getSource('pois').setData({
     type: 'FeatureCollection',
     features: list.map((p) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lo, p.la] }, properties: { id: p.id, c: p.c } })),
   });
-  if (persist) { if (list.length) store.savePois(list, meta); else store.clearPois(); }
-  $('poi-info').textContent = list.length ? `${list.length} POIs angezeigt${meta ? ' · ' + meta : ''}` : '';
+}
+function hidePois() {
+  if (popup) popup.remove();
+  setShown([]);
+  $('poi-info').textContent = '';
 }
 
 let popup = null;
@@ -332,128 +349,83 @@ function showPopup(p) {
   const add = (tag, text) => { const el = document.createElement(tag); el.textContent = text; box.appendChild(el); };
   add('b', p.n || cat.label);
   if (p.n) add('span', cat.label);
-  if (p.s != null && route) {
-    let line = `${fmtDist(p.d)} neben der Route · km ${nf.format(p.s / 1000)}`;
-    if (loc) {
-      const ds = p.s - geo.project(route.pts, route.cum, [loc.lon, loc.lat]).s;
-      line += ` · ${fmtDist(Math.abs(ds))} ${ds >= 0 ? 'voraus' : 'zurück'}`;
-    }
-    add('span', line);
-  } else if (loc) {
-    add('span', `${fmtDist(geo.dist([loc.lon, loc.lat], [p.lo, p.la]))} Luftlinie`);
-  } else if (p.d != null) {
-    add('span', `${fmtDist(p.d)} vom Suchpunkt`);
+  let line = p.d != null ? `${fmtDist(p.d)} neben der Route · km ${nf.format(p.s / 1000)}` : '';
+  if (loc && route && p.s != null) {
+    const ds = p.s - geo.project(route.pts, route.cum, [loc.lon, loc.lat]).s;
+    line += `${line ? ' · ' : ''}${fmtDist(Math.abs(ds))} ${ds >= 0 ? 'voraus' : 'zurück'}`;
   }
+  if (line) add('span', line);
+  if (loc && S.mode === 'around') add('span', `${fmtDist(geo.dist([loc.lon, loc.lat], [p.lo, p.la]))} Luftlinie`);
   if (p.o) add('span', 'Öffnungszeiten: ' + p.o);
   if (popup) popup.remove();
   popup = new maplibregl.Popup({ closeButton: false, offset: 18, maxWidth: '260px' }).setLngLat([p.lo, p.la]).setDOMContent(box).addTo(map);
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function searchRoute(catIds, signal) {
-  if (!route) throw new Error('Keine Route geladen');
-  toast('Standort wird bestimmt …', 0);
-  const here = (await locate(8000)) || loc;
-  const total = route.total;
-  const span = S.range ? S.range * 1000 : total;
-  let s0 = 0, sA = 0, sB = Math.min(total, span);
-  if (here) {
-    s0 = geo.project(route.pts, route.cum, [here.lon, here.lat]).s;
-    sA = S.dir === 'fwd' ? s0 : Math.max(0, s0 - span);
-    sB = S.dir === 'back' ? s0 : Math.min(total, s0 + span);
-  } else {
-    toast('Kein Standort – Suche ab Routenstart', 2500);
-    await sleep(1200);
+// Online (WLAN): POIs live von Overpass holen; Ergebnis hat dieselbe Form wie die Offline-Datei
+async function liveCandidates(here) {
+  const cats = S.cats;
+  if (S.mode === 'route') {
+    const s0 = here ? geo.project(route.pts, route.cum, [here.lon, here.lat]).s : null;
+    const [a, b] = windowFor(S.dir, s0, S.range * 1000, route.total);
+    const pts = geo.sliceRoute(route.pts, route.cum, a, b);
+    const cum = geo.cumulative(pts);
+    const r = await fetchRoutePois({ pts, cum, total: cum[cum.length - 1] }, S.radius, { cats, delay: 300 });
+    if (r.failed === r.chunks) throw new Error('Keine Verbindung');
+    for (const p of r.list) { const pr = geo.project(route.pts, route.cum, [p.lo, p.la]); p.s = Math.round(pr.s); p.d = Math.round(pr.d); }
+    return r.list;
   }
-  const part = geo.sliceRoute(route.pts, route.cum, sA, sB);
-  const simp = geo.simplify(part, Math.min(30, S.radius * 0.15));
-  const chunks = geo.chunkLine(simp, 15000, 120);
-  const i0 = geo.segIndex(route.cum, sA);
-  const i1 = Math.min(route.pts.length - 1, geo.segIndex(route.cum, sB) + 1);
-  const found = new Map();
-  for (let k = 0; k < chunks.length; k++) {
-    toast(chunks.length > 1 ? `Suche ${k + 1}/${chunks.length} …` : 'Suche …', 0);
-    const els = await overpass(buildQuery(catIds, aroundLine(S.radius, chunks[k])), signal);
-    for (const el of els) {
-      const p = elementToPoi(el);
-      if (!p || found.has(p.id)) continue;
-      const pr = geo.project(route.pts, route.cum, [p.lo, p.la], i0, i1);
-      if (pr.d > S.radius * 1.05) continue;
-      p.d = Math.round(pr.d); p.s = Math.round(pr.s);
-      found.set(p.id, p);
-    }
-    if (k < chunks.length - 1) await sleep(300);
-  }
-  const dirTxt = { fwd: 'voraus', back: 'zurück', both: 'beide Richtungen' }[S.dir];
-  return {
-    list: [...found.values()].sort((a, b) => a.s - b.s),
-    meta: `Route, ${fmtDist(S.radius)}, ${here ? dirTxt + ', ' : ''}${S.range ? S.range + ' km' : 'ganze Route'}`,
-  };
+  const els = await overpass(buildQuery(cats, aroundPoint(S.around, here.lat, here.lon), 30));
+  return els.map(elementToPoi).filter(Boolean).map((p) => {
+    if (route) { const pr = geo.project(route.pts, route.cum, [p.lo, p.la]); p.s = Math.round(pr.s); p.d = Math.round(pr.d); }
+    return p;
+  });
 }
 
-async function searchAround(catIds, signal) {
-  toast('Standort wird bestimmt …', 0);
-  const here = (await locate(10000)) || loc;
-  if (!here) throw new Error('Standort nicht verfügbar');
-  toast('Suche …', 0);
-  const els = await overpass(buildQuery(catIds, aroundPoint(S.around, here.lat, here.lon)), signal);
-  const found = new Map();
-  for (const el of els) {
-    const p = elementToPoi(el);
-    if (!p || found.has(p.id)) continue;
-    p.d = Math.round(geo.dist([here.lon, here.lat], [p.lo, p.la]));
-    if (p.d > S.around * 1.02) continue;
-    found.set(p.id, p);
-  }
-  return { list: [...found.values()].sort((a, b) => a.d - b.d), meta: `Umkreis ${fmtDist(S.around)}` };
-}
-
-async function runSearch() {
+async function applyFilter(fresh) {
+  if (!S.online && !allPois) { toast('Erst im Tab Setup Offline-Daten laden (oder WLAN nutzen einschalten)', 4000); return; }
   if (!S.cats.length) { toast('Keine Kategorie gewählt'); return; }
-  if (S.mode === 'route' && !route) { toast('Erst eine Route laden'); return; }
-  if (searchCtl) searchCtl.abort();
-  const ctl = (searchCtl = new AbortController());
-  closeSheet();
+  if (S.mode === 'route' && !route) { toast('Keine Route geladen'); return; }
+  let here = loc;
+  if (fresh || !here) here = (await locate(8000)) || loc;
+  const dirTxt = { fwd: 'voraus', back: 'zurück', both: 'beide Richtungen' }[S.dir];
+  if (S.mode === 'around' && !here) { toast('Standort nicht verfügbar'); return; }
+  let pool = allPois;
+  if (S.online) {
+    toast('Suche läuft …', 0);
+    try { pool = await liveCandidates(here); } catch { toast('Netzfehler – bitte erneut versuchen', 3500); return; }
+    $('toast').hidden = true;
+  }
+  let list, meta;
+  if (S.mode === 'route') {
+    const s0 = here ? geo.project(route.pts, route.cum, [here.lon, here.lat]).s : null;
+    list = selectPois(pool, { mode: 'route', cats: S.cats, radius: S.radius, dir: S.dir, s0, rangeM: S.range * 1000, total: route.total });
+    meta = `Route, ${fmtDist(S.radius)}, ${here ? dirTxt + ', ' : ''}${S.range ? S.range + ' km' : 'ganze Route'}${here ? '' : ' (kein Standort: ab Routenstart)'}`;
+  } else {
+    list = selectPois(pool, { mode: 'around', cats: S.cats, around: S.around, loc: here });
+    meta = `Umkreis ${fmtDist(S.around)}`;
+  }
   if (popup) popup.remove();
-  try {
-    const r = S.mode === 'route' ? await searchRoute(S.cats, ctl.signal) : await searchAround(S.cats, ctl.signal);
-    if (ctl.signal.aborted) return;
-    setPois(r.list, r.meta);
-    toast(r.list.length ? `${r.list.length} POIs gefunden` : 'Keine POIs gefunden');
-  } catch (e) {
-    if (e.name === 'AbortError') return;
-    toast('Suche fehlgeschlagen: ' + (e.message || 'Fehler'), 4000);
-  } finally {
-    if (searchCtl === ctl) searchCtl = null;
+  setShown(list);
+  S.shown = true; store.saveSettings(S);
+  $('poi-info').textContent = `${nf0.format(list.length)} POIs angezeigt · ${meta}${S.online ? ' · live' : ''}`;
+  if (fresh) {
+    closeSheet();
+    toast(list.length ? `${nf0.format(list.length)} POIs` : 'Keine POIs in dieser Auswahl');
   }
 }
-$('btn-search').onclick = runSearch;
-$('btn-clear-pois').onclick = () => { if (popup) popup.remove(); setPois([], null); toast('POIs gelöscht'); };
+$('btn-show').onclick = () => applyFilter(true);
+$('btn-hide').onclick = () => { S.shown = false; store.saveSettings(S); hidePois(); };
 
 // ---------- Kartentyp ----------
 function applyMap(id) {
   S.map = id; store.saveSettings(S);
-  for (const k of ['cyclosm', 'topo', 'osm', 'sat', 'seamark', 'tf']) {
-    if (map.getLayer('map-' + k)) map.setLayoutProperty('map-' + k, 'visibility', layerOn(k, id) ? 'visible' : 'none');
-  }
-  updateOffEstimate();
-}
-function syncTfLayer() {
-  if (map.getLayer('map-tf')) { map.removeLayer('map-tf'); map.removeSource('src-tf'); }
-  if (S.tfKey) {
-    map.addSource('src-tf', rasterSrc('tf'));
-    map.addLayer(rasterLayer('tf'), 'route-casing');
-  } else if (S.map === 'tf') {
-    S.map = 'cyclosm';
-  }
-  applyMap(S.map);
+  for (const k of KEYS) map.setLayoutProperty('map-' + k, 'visibility', layerOn(k, id) ? 'visible' : 'none');
 }
 $('btn-layers').onclick = () => {
   const box = $('layer-list');
   if (!box.hidden) { box.hidden = true; return; }
   box.textContent = '';
-  for (const m of activeMaps()) {
+  for (const m of MAPS) {
     const b = document.createElement('button');
     b.textContent = m.name;
     if (m.id === S.map) b.className = 'on';
@@ -465,65 +437,109 @@ $('btn-layers').onclick = () => {
 map.on('mousedown', () => { $('layer-list').hidden = true; });
 map.on('touchstart', () => { $('layer-list').hidden = true; });
 
-// ---------- Offline-Karte ----------
-const mapSources = () => {
-  const m = activeMaps().find((x) => x.id === S.map) || MAPS[0];
-  return m.srcs.map(srcDef);
-};
-const mapName = () => (activeMaps().find((x) => x.id === S.map) || MAPS[0]).name;
-let offCtl = null;
+// ---------- Setup: POIs und Karten laden ----------
+let setupCtl = null;
 
-function renderOffInfo() {
-  const o = store.loadOffline();
-  $('off-info').textContent = o
-    ? `Gespeichert: ${o.name} · bis Zoom ${o.z} · ${nf.format(o.buf / 1000)} km breit · ${o.count} Kacheln (${nf.format(o.mb)} MB)`
-    : 'Nichts gespeichert';
+function renderSetupInfo() {
+  const m = store.loadSetup();
+  const lines = [];
+  if (!m) lines.push('Noch nichts geladen.');
+  else {
+    if (m.pois != null) lines.push(`POIs: ${nf0.format(m.pois)} im Bereich ${m.w / 1000} km (Stand ${fmtDate(m.poisT)})`);
+    if (m.tiles != null) lines.push(`Karten: ${nf0.format(m.tiles)} Kacheln, ca. ${nf0.format(m.mb)} MB (Stand ${fmtDate(m.tilesT)})`);
+    if (m.failed) lines.push(`Achtung: ${m.failed} Streckenabschnitte konnten nicht geladen werden – bitte erneut laden.`);
+    if (m.tfail) lines.push(`Achtung: ${m.tfail} Kacheln fehlen – bitte erneut laden (vorhandene werden übersprungen).`);
+    if (m.w !== S.width) lines.push('Der Bereich wurde geändert – zum Übernehmen neu laden.');
+  }
+  $('setup-info').textContent = lines.join('\n');
+  syncRadiusOptions();
+  if (typeof off.net === 'object' && $('btn-online').textContent) off.net.on = S.online || !m;
+  showStorage(lines);
 }
 
-function updateOffEstimate() {
-  const el = $('off-est'), btn = $('btn-off-dl');
-  if (!el || offCtl) return;
+// Belegter Speicher der App (Kacheln + POIs)
+async function showStorage(lines) {
+  try {
+    const e = await navigator.storage.estimate();
+    if (e && e.usage) $('setup-info').textContent = lines.concat(`Belegter Speicher: ${nf0.format(e.usage / 1048576)} MB`).join('\n');
+  } catch { /* nicht verfügbar */ }
+}
+
+function updateSetupEstimate() {
+  const el = $('setup-est'), btn = $('btn-setup');
+  if (!el || setupCtl) return;
   btn.disabled = false;
   if (!off.cacheAvailable()) { el.textContent = 'Offline-Speicher auf diesem Gerät nicht verfügbar.'; btn.disabled = true; return; }
   if (!route) { el.textContent = 'Erst eine Route laden.'; btn.disabled = true; return; }
-  const e = off.estimate(route.pts, S.offZ, S.offBuf, mapSources());
-  const txt = `${mapName()}: ca. ${e.count} Kacheln, ca. ${nf.format(e.mb)} MB.`;
-  if (e.count > off.MAX_TILES) { el.textContent = `${txt} Zu groß (max. ${off.MAX_TILES}) – Detailstufe oder Breite verringern.`; btn.disabled = true; }
-  else el.textContent = txt + ' Am besten im WLAN laden.';
+  const p = off.plan(route.pts, S.width);
+  let txt = `Karten: ca. ${nf0.format(p.count)} Kacheln, ca. ${nf0.format(p.mb)} MB. POIs: werden beim Laden ermittelt. Am besten im WLAN und am Ladegerät.`;
+  if (p.count > off.MAX_TILES) { txt = `Zu viele Kacheln (${nf0.format(p.count)}, max. ${nf0.format(off.MAX_TILES)}) – kleineren Bereich wählen.`; btn.disabled = true; }
+  else if (p.count > 10000) txt += '\nViele Kacheln: Das Laden dauert lange.';
+  el.textContent = txt;
 }
 
-$('btn-off-dl').onclick = async () => {
-  if (offCtl) { offCtl.abort(); return; }
+$('btn-setup').onclick = async () => {
+  if (setupCtl) { setupCtl.abort(); return; }
   if (!route) return;
-  const sources = mapSources();
-  const e = off.estimate(route.pts, S.offZ, S.offBuf, sources);
-  if (e.count > off.MAX_TILES) return;
-  const urls = off.tileUrls(e.tiles, sources);
-  const ctl = (offCtl = new AbortController());
-  $('btn-off-dl').textContent = 'Abbrechen';
+  const plan = off.plan(route.pts, S.width);
+  if (plan.count > off.MAX_TILES) return;
+  const ctl = (setupCtl = new AbortController());
+  const prog = $('setup-prog');
+  $('btn-setup').textContent = 'Abbrechen';
+  off.keepStorage();
+  const meta = { key: route.key, w: S.width };
   try {
-    const r = await off.download(urls, (d, n) => { $('off-est').textContent = `Lade … ${d}/${n}`; }, ctl.signal);
-    if (r.aborted) { $('off-est').textContent = 'Abgebrochen – bereits geladene Kacheln bleiben gespeichert.'; }
-    else {
-      store.saveOffline({ name: mapName(), z: S.offZ, buf: S.offBuf, count: urls.length - r.fail, mb: Math.round((r.bytes / 1048576) * 10) / 10 });
-      toast(r.fail ? `Fertig, ${r.fail} Kacheln fehlgeschlagen` : 'Offline-Karte gespeichert', 3500);
-    }
+    // 1) POIs
+    const r = await fetchRoutePois(route, S.width, {
+      signal: ctl.signal,
+      onProgress: (k, n, c) => { prog.textContent = `POIs: Abschnitt ${Math.min(k + 1, n)}/${n} · ${nf0.format(c)} gefunden`; },
+    });
+    if (!r.list.length && r.failed === r.chunks) throw new Error('Keine Verbindung zum POI-Server');
+    await off.savePoiFile(r.list, S.width);
+    allPois = r.list;
+    Object.assign(meta, { pois: r.list.length, poisT: Date.now(), failed: r.failed });
+    store.saveSetup(meta);
+    renderSetupInfo();
+    // 2) Karten
+    const urls = off.tileUrls(plan.tiles, off.ALL_SOURCES);
+    const d = await off.download(urls, (done, n) => { prog.textContent = `Karten: ${nf0.format(done)}/${nf0.format(n)} Kacheln`; }, ctl.signal);
+    if (d.aborted) throw Object.assign(new Error('abgebrochen'), { name: 'AbortError' });
+    Object.assign(meta, { tiles: urls.length - d.fail, mb: Math.round(plan.mb), tilesT: Date.now(), tfail: d.fail });
+    store.saveSetup(meta);
+    prog.textContent = '';
+    toast(meta.failed || meta.tfail ? 'Fertig, aber mit Lücken' : 'Offline-Daten bereit', 3500);
+    if (!meta.failed && !meta.tfail) setTab('go');
   } catch (err) {
-    $('off-est').textContent = 'Fehler: ' + (err.message || 'Download fehlgeschlagen');
+    prog.textContent = err.name === 'AbortError' ? 'Abgebrochen – bereits Geladenes bleibt gespeichert.' : 'Fehler: ' + (err.message || 'Laden fehlgeschlagen');
   } finally {
-    offCtl = null;
-    $('btn-off-dl').textContent = 'Herunterladen';
-    renderOffInfo();
-    if (!$('off-est').textContent.startsWith('Abgebrochen') && !$('off-est').textContent.startsWith('Fehler')) updateOffEstimate();
+    setupCtl = null;
+    $('btn-setup').textContent = 'Offline-Daten laden';
+    renderSetupInfo();
+    updateSetupEstimate();
   }
 };
-$('btn-off-del').onclick = async () => {
-  if (offCtl) offCtl.abort();
-  await off.clearCache();
-  store.clearOffline();
-  renderOffInfo();
-  toast('Offline-Karte gelöscht');
+
+$('btn-setup-del').onclick = async () => {
+  if (!store.loadSetup() && !allPois) return;
+  if (!confirm('Alle Offline-Daten (POIs und Karten) löschen? Die Route bleibt.')) return;
+  await wipeOfflineData();
+  $('setup-prog').textContent = '';
+  updateSetupEstimate();
+  toast('Offline-Daten gelöscht');
 };
+
+// ---------- WLAN nutzen ----------
+function applyOnline() {
+  // Ohne geladene Offline-Daten bleibt das Netz für Kacheln immer erlaubt
+  off.net.on = S.online || !store.loadSetup();
+  $('btn-online').textContent = `📶 WLAN nutzen: ${S.online ? 'an' : 'aus'}`;
+  $('btn-online').classList.toggle('on', S.online);
+  $('online-hint').textContent = S.online
+    ? 'Karten und POIs werden live geladen (wie Version 2). Verbraucht Akku und Daten.'
+    : 'Nur gespeicherte Daten – spart Akku. Zum Laden im Setup-Tab: WLAN nutzen ist dafür nicht nötig.';
+  syncRadiusOptions();
+}
+$('btn-online').onclick = () => { S.online = !S.online; store.saveSettings(S); applyOnline(); };
 
 // ---------- Menü ----------
 function openSheet() { $('layer-list').hidden = true; $('backdrop').hidden = false; $('sheet').hidden = false; }
@@ -531,37 +547,56 @@ function closeSheet() { $('backdrop').hidden = true; $('sheet').hidden = true; }
 $('btn-menu').onclick = openSheet;
 $('backdrop').onclick = closeSheet;
 
+function setTab(t) {
+  S.tab = t; store.saveSettings(S);
+  $('tab-setup').hidden = t !== 'setup';
+  $('tab-go').hidden = t !== 'go';
+  $('seg-tab').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === t));
+}
+
 function bindSeg(id, key, after) {
   const el = $(id);
   const paint = () => el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === S[key]));
   el.querySelectorAll('button').forEach((b) => { b.onclick = () => { S[key] = b.dataset.v; store.saveSettings(S); paint(); after && after(); }; });
   paint();
 }
-function bindSel(id, key) {
+function bindSel(id, key, after) {
   const el = $(id);
   el.value = String(S[key]);
-  el.onchange = () => { S[key] = Number(el.value); store.saveSettings(S); };
+  el.onchange = () => { S[key] = Number(el.value); store.saveSettings(S); after && after(); };
 }
 function showMode() {
   $('opts-route').hidden = S.mode !== 'route';
   $('opts-around').hidden = S.mode !== 'around';
 }
+
+// Abstand zur Route nur bis zur geladenen Breite anbieten
+function syncRadiusOptions() {
+  const sel = $('sel-radius');
+  if (!sel) return;
+  const m = store.loadSetup();
+  const max = S.online || !(m && m.w) ? 5000 : m.w;
+  let first = null;
+  for (const o of sel.options) {
+    o.hidden = o.disabled = Number(o.value) > max;
+    if (!o.hidden) first = first || o.value;
+  }
+  if (S.radius > max) { S.radius = max; store.saveSettings(S); }
+  sel.value = String(S.radius);
+}
+
 function buildMenu() {
+  bindSel('sel-km', 'kmStep', renderKm);
+  bindSel('sel-width', 'width', () => { updateSetupEstimate(); renderSetupInfo(); });
   bindSeg('seg-mode', 'mode', showMode);
   bindSeg('seg-dir', 'dir');
   bindSel('sel-radius', 'radius');
   bindSel('sel-range', 'range');
   bindSel('sel-around', 'around');
-  bindSel('sel-km', 'kmStep');
-  $('sel-km').addEventListener('change', renderKm);
-  bindSel('sel-offz', 'offZ');
-  bindSel('sel-offbuf', 'offBuf');
-  $('sel-offz').addEventListener('change', updateOffEstimate);
-  $('sel-offbuf').addEventListener('change', updateOffEstimate);
-  renderOffInfo();
-  updateOffEstimate();
   showMode();
+
   const chips = $('chips');
+  const paintChips = () => chips.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', S.cats.includes(b.dataset.id)));
   for (const [gid, gname] of GROUPS) {
     const h = document.createElement('div');
     h.className = 'grp'; h.textContent = gname;
@@ -579,14 +614,16 @@ function buildMenu() {
     }
     chips.append(h, row);
   }
-  const paintChips = () => chips.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', S.cats.includes(b.dataset.id)));
   $('cats-all').onclick = (e) => { e.preventDefault(); S.cats = CATS.map((c) => c.id); store.saveSettings(S); paintChips(); };
   $('cats-none').onclick = (e) => { e.preventDefault(); S.cats = []; store.saveSettings(S); paintChips(); };
   paintChips();
 
-  $('tf-key').value = S.tfKey;
-  $('tf-key').onchange = () => { S.tfKey = $('tf-key').value.trim(); store.saveSettings(S); syncTfLayer(); toast(S.tfKey ? 'OpenCycleMap freigeschaltet' : 'Key entfernt'); };
+  $('seg-tab').querySelectorAll('button').forEach((b) => { b.onclick = () => setTab(b.dataset.v); });
+  setTab(S.tab === 'go' && store.loadSetup() ? 'go' : 'setup');
   renderRouteInfo();
+  renderSetupInfo();
+  updateSetupEstimate();
+  applyOnline();
 }
 
 // Android-Zurück-Taste: erst Menüs schließen, dann App beenden

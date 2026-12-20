@@ -1,5 +1,5 @@
-// Lokale Speicherung (localStorage der WebView). Nichts verlässt das Gerät.
-const K = { route: 'pr.route', pois: 'pr.pois', set: 'pr.settings', view: 'pr.view' };
+// Kleine Einstellungen und die Route (localStorage der WebView). Große Daten liegen in offline.js.
+const K = { route: 'pr.route', set: 'pr.settings', view: 'pr.view', setup: 'pr.setup' };
 
 function get(k) {
   try { const s = localStorage.getItem(k); return s ? JSON.parse(s) : null; } catch { return null; }
@@ -9,18 +9,20 @@ function put(k, v) {
 }
 
 export const DEFAULTS = {
+  tab: 'setup',     // zuletzt gewählter Menü-Tab
+  online: false,    // WLAN/Daten nutzen: Karten und POIs live laden
   map: 'cyclosm',
+  routeOn: true,    // Route sichtbar
+  kmStep: 10,       // Kilometermarken (0 = aus)
+  width: 2000,      // Setup: Bereich beidseits der Route (m)
+  // Unterwegs
   cats: ['water', 'super', 'bakery'],
-  mode: 'route',
+  mode: 'route',    // route | around
   radius: 500,      // Abstand zur Route (m)
   dir: 'fwd',       // fwd | back | both
   range: 20,        // km, 0 = ganze Route
   around: 2000,     // Umkreis (m)
-  tfKey: '',
-  routeOn: true,    // Route sichtbar
-  kmStep: 10,       // Kilometermarken (0 = aus)
-  offZ: 16,         // Offline: höchste Zoomstufe
-  offBuf: 1000,     // Offline: Breite beidseits der Route (m)
+  shown: false,     // POIs sollen angezeigt werden
 };
 
 export const loadSettings = () => ({ ...DEFAULTS, ...(get(K.set) || {}) });
@@ -40,13 +42,10 @@ export function loadRoute() {
 }
 export const clearRoute = () => localStorage.removeItem(K.route);
 
-export const savePois = (list, meta) => put(K.pois, { list, meta });
-export const loadPois = () => get(K.pois) || { list: [], meta: null };
-export const clearPois = () => localStorage.removeItem(K.pois);
-
-export const saveOffline = (m) => put('pr.offline', m);
-export const loadOffline = () => get('pr.offline');
-export const clearOffline = () => localStorage.removeItem('pr.offline');
+// Stand der Offline-Daten: {key (Route), w, pois, poisT, tiles, mb, tilesT, failed}
+export const saveSetup = (m) => put(K.setup, m);
+export const loadSetup = () => get(K.setup);
+export const clearSetup = () => localStorage.removeItem(K.setup);
 
 export const saveView = (v) => put(K.view, v);
 export const loadView = () => get(K.view);
